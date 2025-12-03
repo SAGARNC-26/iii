@@ -1,24 +1,23 @@
-param()
 $ErrorActionPreference = 'Stop'
-$envPath = Join-Path $PSScriptRoot '..' '.env'
-$outDir = Join-Path $PSScriptRoot '..' 'output'
-New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-if (Test-Path $envPath) {
-  Get-Content $envPath | Where-Object { $_ -match '^[A-Za-z_][A-Za-z0-9_]*=' } | ForEach-Object {
-    $name, $value = $_ -split '=', 2; [Environment]::SetEnvironmentVariable($name, $value)
+$BaseDir = Split-Path -Parent $PSScriptRoot
+Import-Module Microsoft.PowerShell.Management | Out-Null
+function Import-DotEnv($Path) {
+  if (Test-Path $Path) {
+    Get-Content $Path | ForEach-Object {
+      $line = $_.Trim()
+      if ($line -and -not $line.StartsWith('#')) {
+        $kv = $line -split '=', 2
+        if ($kv.Count -eq 2) { [Environment]::SetEnvironmentVariable($kv[0].Trim(), $kv[1].Trim()) }
+      }
+    }
   }
 }
-
-$iface = $env:IFACE;      if (-not $iface) { $iface = 'Wi-Fi' }
-$port  = $env:RTSP_PORT;  if (-not $port)  { $port  = 8554 }
-$outFile = Join-Path $outDir 'sniff_rtsp.txt'
-
-Write-Host "[ATTACKER] Sniffing RTSP on interface: $iface (tcp port $port)"
-Write-Host "Saving to: $outFile"
-Write-Host "Press Ctrl+C to stop."
-
-# Requires tshark installed
-&tshark -i "$iface" -f "tcp port $port" -Y 'rtsp || (tcp contains "DESCRIBE") || (tcp contains "SETUP") || (tcp contains "PLAY")' `
-  -T fields `
-  -e frame.time -e ip.src -e ip.dst -e rtsp.method -e rtsp.request -e rtsp.response -e rtsp.session `
-  2>&1 | Tee-Object -FilePath "$outFile"
+$envPath = Join-Path $BaseDir '.env'
+Import-DotEnv $envPath
+$iface = $env:IFACE
+if (-not $iface) { Write-Error '[Attacker] Set IFACE in security_demo/.env'; exit 1 }
+${outDir} = Join-Path $BaseDir 'output'
+New-Item -ItemType Directory -Force -Path ${outDir} | Out-Null
+$OutFile = Join-Path ${outDir} 'sniff_plain.txt'
+Write-Host "[Attacker] Sniffing RTSP methods on iface $iface (writing to $OutFile)"
+tshark -i "$iface" -Y "rtsp" -T fields -e rtsp.request.method | Tee-Object -FilePath $OutFile

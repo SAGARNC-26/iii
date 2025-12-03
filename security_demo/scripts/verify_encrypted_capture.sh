@@ -1,33 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ENV_FILE="${SCRIPT_DIR}/../.env"
-OUT_DIR="${SCRIPT_DIR}/../output"
-mkdir -p "$OUT_DIR"
-if [ -f "$ENV_FILE" ]; then set -a; . "$ENV_FILE"; set +a; fi
+BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$BASE_DIR"
+mkdir -p output
+if [[ -f .env ]]; then set -a; source .env; set +a; fi
+IFACE="${IFACE:-}"; SRT_PORT="${SRT_PORT:-9000}"; RTSPS_PORT="${RTSPS_PORT:-322}"; DURATION="${CAPTURE_DURATION:-10}"
+if [[ -z "$IFACE" ]]; then echo "[Verify] Set IFACE in security_demo/.env"; exit 1; fi
 
-IFACE="${IFACE:-eth0}"
-SRT_PORT="${SRT_PORT:-9000}"
-RTSPS_PORT="${RTSPS_PORT:-8555}"
+# Capture SRT (encrypted UDP)
+echo "[Verify] Capturing SRT (udp.port==$SRT_PORT) for ${DURATION}s on iface $IFACE"
+tshark -i "$IFACE" -a duration:"$DURATION" -f "udp port $SRT_PORT" -w output/srt_capture.pcapng >/dev/null 2>&1 || true
+SRT_RTSP_LINES=$(tshark -r output/srt_capture.pcapng -Y rtsp -T fields -e rtsp.request.method 2>/dev/null | wc -l | tr -d ' ')
+if [[ "${SRT_RTSP_LINES}" == "0" ]]; then echo "[Verify] OK: No RTSP methods found in SRT capture (encrypted)."; else echo "[Verify] WARN: Found RTSP-like lines in SRT capture."; fi
 
-# Capture short samples
-SRT_PCAP="$OUT_DIR/srt_capture.pcapng"
-RTSPS_PCAP="$OUT_DIR/rtsps_capture.pcapng"
+# Capture RTSPS (TLS)
+echo "[Verify] Capturing RTSPS (tls && tcp.port==$RTSPS_PORT) for ${DURATION}s on iface $IFACE"
+tshark -i "$IFACE" -a duration:"$DURATION" -Y "tls && tcp.port == $RTSPS_PORT" -w output/rtsps_capture.pcapng >/dev/null 2>&1 || true
+TLS_PKTS=$(tshark -r output/rtsps_capture.pcapng -Y tls -T fields -e frame.number 2>/dev/null | wc -l | tr -d ' ')
+if [[ "${TLS_PKTS}" != "0" ]]; then echo "[Verify] OK: TLS packets present for RTSPS (payload encrypted)."; else echo "[Verify] WARN: No TLS packets found on expected RTSPS port."; fi
 
-if command -v tshark >/dev/null 2>&1; then
-  echo "[VERIFY] Capturing SRT (udp port $SRT_PORT) -> $SRT_PCAP"
-  tshark -i "$IFACE" -a duration:5 -f "udp port $SRT_PORT" -w "$SRT_PCAP" || true
-
-  echo "[VERIFY] Capturing RTSPS (tcp port $RTSPS_PORT) -> $RTSPS_PCAP"
-  tshark -i "$IFACE" -a duration:5 -f "tcp port $RTSPS_PORT" -w "$RTSPS_PCAP" || true
-
-  echo "[VERIFY] Checking if RTSP methods are visible in RTSPS capture (should be 0)"
-  COUNT=$(tshark -r "$RTSPS_PCAP" -Y 'rtsp' 2>/dev/null | wc -l | tr -d ' ')
-  if [ "${COUNT}" = "0" ]; then
-    echo "[OK] Encrypted: RTSP methods are not visible over RTSPS"
-  else
-    echo "[WARN] RTSP methods detected (encryption not applied?)"
-  fi
-else
-  echo "tshark not found. Please install Wireshark/tshark to perform verification."
-fi
+echo "[Verify] Outputs: output/srt_capture.pcapng, output/rtsps_capture.pcapng"

@@ -1,20 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ENV_FILE="${SCRIPT_DIR}/../.env"
-OUT_DIR="${SCRIPT_DIR}/../output"
-mkdir -p "$OUT_DIR"
-if [ -f "$ENV_FILE" ]; then set -a; . "$ENV_FILE"; set +a; fi
-
-TLS_CN="${TLS_CN:-localhost}"
-
-# Generate self-signed TLS cert (server usage)
-openssl req -x509 -nodes -newkey rsa:2048 \
-  -keyout "$OUT_DIR/rtsps.key" \
-  -out "$OUT_DIR/rtsps.crt" \
-  -days 365 \
-  -subj "/CN=${TLS_CN}"
-
-# stunnel expects a single PEM sometimes; provide combined file
-cat "$OUT_DIR/rtsps.crt" "$OUT_DIR/rtsps.key" > "$OUT_DIR/rtsps.pem"
-echo "Generated: $OUT_DIR/rtsps.crt, $OUT_DIR/rtsps.key, $OUT_DIR/rtsps.pem"
+BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$BASE_DIR"
+if [[ -f .env ]]; then set -a; source .env; set +a; fi
+TLS_DIR="${TLS_DIR:-$BASE_DIR/output/certs}"
+mkdir -p "$TLS_DIR"
+TLS_CN="${TLS_CN:-SmartVault-RTSPS}"; TLS_DAYS="${TLS_DAYS:-365}"; TLS_BITS="${TLS_BITS:-2048}"
+echo "[Server] Generating self-signed TLS cert to $TLS_DIR (CN=$TLS_CN, days=$TLS_DAYS, bits=$TLS_BITS)"
+openssl req -x509 -nodes -newkey rsa:"$TLS_BITS" -keyout "$TLS_DIR/server.key" -out "$TLS_DIR/server.crt" -days "$TLS_DAYS" -subj "/CN=$TLS_CN"
+cat "$TLS_DIR/server.crt" "$TLS_DIR/server.key" > "$TLS_DIR/server.pem"
+echo "[Server] Created: server.crt, server.key, server.pem"

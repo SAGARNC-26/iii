@@ -1,25 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ENV_FILE="${SCRIPT_DIR}/../.env"
-OUT_DIR="${SCRIPT_DIR}/../output"
-mkdir -p "$OUT_DIR"
-if [ -f "$ENV_FILE" ]; then set -a; . "$ENV_FILE"; set +a; fi
-
-IFACE="${IFACE:-eth0}"
-RTSP_PORT="${RTSP_PORT:-8554}"
-OUT_FILE="$OUT_DIR/sniff_rtsp.txt"
-
-cat <<EOF
-[ATTACKER] Sniffing RTSP on interface: $IFACE (tcp port $RTSP_PORT)
-Saving to: $OUT_FILE
-Press Ctrl+C to stop.
-EOF
-
-# Capture DESCRIBE/SETUP/PLAY RTSP methods and related fields
-# Requires tshark (Wireshark CLI)
-# Filter: RTSP over TCP port RTSP_PORT
-exec tshark -i "$IFACE" -f "tcp port $RTSP_PORT" -Y 'rtsp || (tcp contains "DESCRIBE") || (tcp contains "SETUP") || (tcp contains "PLAY")' \
-  -T fields \
-  -e frame.time -e ip.src -e ip.dst -e rtsp.method -e rtsp.request -e rtsp.response -e rtsp.session \
-  2>&1 | tee "$OUT_FILE"
+BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$BASE_DIR"
+mkdir -p output
+if [[ -f .env ]]; then set -a; source .env; set +a; fi
+IFACE="${IFACE:-}"
+if [[ -z "${IFACE}" ]]; then echo "[Attacker] Set IFACE in security_demo/.env"; exit 1; fi
+echo "[Attacker] Sniffing RTSP methods on iface $IFACE (writing to output/sniff_plain.txt)"
+# Shows RTSP request methods in cleartext
+exec tshark -i "$IFACE" -Y "rtsp" -T fields -e rtsp.request.method | tee output/sniff_plain.txt
